@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Terminal open-target discovery now comes from a shared main-process patch used by both core Linux patching and the optional `open-target-discovery` feature, so workspace-root Terminal targets are available without duplicating the Terminal registry logic.
+
 - Cold launches no longer stall for a full second between acquiring the
   launcher lock and spawning Electron. The CLI version log line reads the
   probe result through command substitution, and the probe's watchdog

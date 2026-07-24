@@ -79,6 +79,9 @@ const {
   applyLinuxWillQuitDrainTimeoutPatch,
 } = require("./patches/impl/main-process/quit-lifecycle.js");
 const {
+  applyLinuxTerminalOpenTargetPatch,
+} = require("./patches/impl/main-process/open-target.js");
+const {
   applyLinuxFileManagerPatch,
   applyLinuxGitOriginsSourceFallbackPatch,
   applyLinuxLocalAppServerFeatureEnablementHandlerPatch,
@@ -853,6 +856,7 @@ test("default core patch descriptors are grouped and unique", () => {
     "linux-chat-search-hydration",
     "linux-file-manager",
     "linux-worker-file-manager",
+    "linux-terminal-open-target",
     "linux-terminal-user-path",
     "linux-tray",
     "linux-build-info-tray",
@@ -929,6 +933,10 @@ test("default core patch descriptors are grouped and unique", () => {
   assert.equal(
     descriptors.find((descriptor) => descriptor.id === "linux-computer-use-native-desktop-apps")?.ciPolicy,
     "opt-in",
+  );
+  assert.equal(
+    descriptors.find((descriptor) => descriptor.id === "linux-terminal-open-target")?.ciPolicy,
+    "optional",
   );
   assert.equal(
     descriptors.find((descriptor) => descriptor.id === "linux-terminal-user-path")?.ciPolicy,
@@ -1595,6 +1603,21 @@ test("adds Linux file manager support to the worker open target registry", () =>
   assert.match(patched, /i\.dirname\(t\)/);
   assert.doesNotMatch(patched, /open:async\(\{path:e\}\)=>\{let [^}]*require\(`node:fs`\)/);
   assert.match(patched, /import\(`electron`\)\)\.shell\.openPath\(t\)/);
+});
+
+test("adds Linux terminal open target in the core main process registry", () => {
+  const source = [
+    "let n=require(`electron`),i=require(`node:path`),o=require(`node:fs`),u=require(`node:child_process`);",
+    "var uh={id:`terminal`,platforms:{darwin:{label:`Terminal`,icon:`apps/terminal.png`,kind:`terminal`,detect:()=>`open`,args:e=>[`-a`,`Terminal`,e]},win32:{label:`Terminal`,icon:`apps/microsoft-terminal.png`,kind:`terminal`,detect:vh,iconPath:()=>null,args:yh,open:({command:e,path:t})=>bh(e,yh(t))}}};",
+    "function vh(){return `wt.exe`}function yh(e){return[`-d`,e]}async function bh(){}",
+  ].join("");
+
+  const patched = applyPatchTwice(applyLinuxTerminalOpenTargetPatch, source);
+
+  assert.match(patched, /function codexLinuxTerminalCommand/);
+  assert.match(patched, /function codexLinuxFindExecutable/);
+  assert.match(patched, /linux:\{label:`Terminal`/);
+  assert.match(patched, /detect:\(\)=>codexLinuxTerminalInfo\(\)\?\.command\?\?null/);
 });
 
 test("restores the user PATH for Linux local terminal sessions", () => {

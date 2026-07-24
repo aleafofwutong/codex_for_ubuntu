@@ -54,6 +54,18 @@ test("workspace root dropdown adds Linux open targets alongside File Manager", (
   assert.equal(applyWorkspaceRootOpenTargetsPatch(patched, targets), patched);
 });
 
+
+test("workspace root target detection includes the core Linux terminal open target", () => {
+  const mainSource = [
+    "function codexLinuxTerminalCommand(){}",
+    "var Hj={id:`terminal`,platforms:{darwin:{label:`Terminal`},linux:{label:`Terminal`}}};",
+  ].join("");
+
+  assert.deepEqual(enabledWorkspaceRootTargets(mainSource), [
+    { id: "terminal", label: "Terminal" },
+  ]);
+});
+
 test("workspace root dropdown patches every File Manager item in a shared chunk", () => {
   const targets = [
     { id: "vscode", label: "VS Code" },

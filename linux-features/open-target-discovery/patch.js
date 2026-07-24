@@ -3,6 +3,9 @@
 const {
   requireName,
 } = require("../../scripts/patches/lib/minified-js.js");
+const {
+  applyLinuxTerminalOpenTargetPatch,
+} = require("../../scripts/patches/impl/main-process/open-target.js");
 
 const PATCH_NAME = "open-target-discovery feature patch";
 
@@ -126,7 +129,13 @@ function findPropertyBlock(source, propertyName) {
 
 function insertOpenTargetHelpers(currentSource, insertionIndex, { fsVar, pathVar }) {
   if (currentSource.includes("function codexLinuxFindExecutable(")) {
-    return currentSource;
+    if (currentSource.includes("async function codexLinuxOpenFileManager(")) {
+      return currentSource;
+    }
+    const fileManagerHelpers =
+      `function codexLinuxTryReveal(e,t){return new Promise((n,r)=>{let i=!1,a;try{let o=require(\`node:child_process\`).spawn(e,t,{stdio:\`ignore\`,windowsHide:!0,env:codexLinuxOpenTargetEnv()});a=setTimeout(()=>{i=!0,o.unref?.(),n()},400),a.unref?.(),o.on(\`error\`,e=>{i||(clearTimeout(a),r(e))}),o.on(\`close\`,e=>{i||(clearTimeout(a),e===0?n():r(Error(\`Linux file manager reveal failed\`)))})}catch(e){clearTimeout(a),r(e)}})}` +
+      `async function codexLinuxOpenFileManager(e){let t=codexLinuxResolveExistingTarget(e)??e;if(typeof t!==\`string\`||t.length===0)throw Error(\`No Linux file manager target available\`);let n=!1;try{n=(0,${fsVar}.existsSync)(t)&&(0,${fsVar}.statSync)(t).isFile()}catch{}if(n)for(let e of [[\`dolphin\`,[\`--select\`,t]],[\`nautilus\`,[\`--select\`,t]]]){let t=codexLinuxFindExecutable(e[0]);if(t)try{await codexLinuxTryReveal(t,e[1]);return}catch{}}t=n?(0,${pathVar}.dirname)(t):t;for(let e of [\`nemo\`,\`thunar\`,\`pcmanfm\`,\`caja\`,\`xdg-open\`]){let n=codexLinuxFindExecutable(e);if(n)try{await codexLinuxLaunchDetached(n,[t]);return}catch{}}throw Error(\`No Linux file manager available\`)}`;
+    return currentSource.slice(0, insertionIndex) + fileManagerHelpers + currentSource.slice(insertionIndex);
   }
 
   const helpers =
@@ -184,84 +193,6 @@ function applyFileManagerDiscoveryPatch(currentSource, deps) {
   return patchedSource.slice(0, block.start) + patchedBlock + patchedSource.slice(block.end);
 }
 
-function insertTerminalHelpers(currentSource, { fsVar, pathVar }) {
-  if (currentSource.includes("function codexLinuxTerminalCommand(")) {
-    return currentSource;
-  }
-
-  const helpers =
-    `function codexLinuxTerminalCommand(){for(let e of [\`x-terminal-emulator\`,\`gnome-terminal\`,\`kgx\`,\`konsole\`,\`xfce4-terminal\`,\`mate-terminal\`,\`lxterminal\`,\`tilix\`,\`alacritty\`,\`kitty\`,\`ghostty\`,\`wezterm\`,\`foot\`,\`terminology\`,\`xterm\`]){let t=codexLinuxFindExecutable(e);if(t)return t}return null}` +
-    `function codexLinuxTerminalSplitDesktopExec(e){let t=[],n=\`\`,r=null,i=!1;for(let a=0;a<e.length;a++){let o=e[a];if(i){n+=o,i=!1;continue}if(o===\`\\\\\`){r&&(n+=o);i=!0;continue}if(r){o===r?r=null:n+=o;continue}if(o===\`"\`||o===\`'\`){r=o;continue}if(/\\s/u.test(o)){n&&(t.push(n),n=\`\`);continue}n+=o}return n&&t.push(n),t}` +
-    `function codexLinuxTerminalDesktopDirs(){if(process.platform!==\`linux\`)return[];let e=process.env.HOME||\`/nonexistent\`,t=process.env.XDG_DATA_HOME&&${pathVar}.isAbsolute(process.env.XDG_DATA_HOME)?[process.env.XDG_DATA_HOME]:[(0,${pathVar}.join)(e,\`.local/share\`)],n=(process.env.XDG_DATA_DIRS&&process.env.XDG_DATA_DIRS.length>0?process.env.XDG_DATA_DIRS:\`/usr/local/share:/usr/share\`).split(\`:\`).filter(Boolean),r=[...t,...n,(0,${pathVar}.join)(e,\`.local/share/flatpak/exports/share\`),\`/var/lib/flatpak/exports/share\`,\`/var/lib/snapd/desktop\`],a=new Set;return r.map(e=>(0,${pathVar}.join)(e,\`applications\`)).filter(e=>e&&${pathVar}.isAbsolute(e)&&!a.has(e)&&(a.add(e),!0))}` +
-    `function codexLinuxTerminalDesktopEntryFiles(e,t=0){let n=[];if(t>4)return n;try{for(let r of (0,${fsVar}.readdirSync)(e,{withFileTypes:!0})){let a=(0,${pathVar}.join)(e,r.name);r.isDirectory()?n.push(...codexLinuxTerminalDesktopEntryFiles(a,t+1)):(r.isFile()||r.isSymbolicLink())&&r.name.endsWith(\`.desktop\`)&&n.push(a)}}catch{}return n}` +
-    `function codexLinuxParseTerminalDesktopEntry(e){let t={Id:(0,${pathVar}.basename)(e).replace(/\\.desktop$/u,\`\`)},n=\`\`;try{for(let r of (0,${fsVar}.readFileSync)(e,\`utf8\`).split(/\\r?\\n/u)){let e=r.trim();if(!e||e.startsWith(\`#\`))continue;if(e.startsWith(\`[\`)&&e.endsWith(\`]\`)){n=e.slice(1,-1);continue}if(n&&n!==\`Desktop Entry\`)continue;let i=e.indexOf(\`=\`);if(i<1)continue;let a=e.slice(0,i).replace(/\\[.*\\]$/u,\`\`),o=e.slice(i+1);t[a]??=o}}catch{return null}let r=e=>(e||\`\`).trim().toLowerCase()===\`true\`;return(t.Type&&t.Type!==\`Application\`)||r(t.NoDisplay)||r(t.Hidden)||!t.Exec||!t.Name?null:t}` +
-    `function codexLinuxLooksLikeTerminal(e){let t=(e.Categories||\`\`).toLowerCase(),n=[e.Name,e.GenericName,e.Comment,e.Keywords,e.Exec,e.Id].filter(Boolean).join(\` \`).toLowerCase();return/(^|;)terminalemulator(;|$)/u.test(t)||/\\b(terminal|console|shell|pty|ghostty|wezterm|konsole|alacritty|kitty|foot|xterm)\\b/u.test(n)}` +
-    `function codexLinuxTerminalExecutablePath(e){if(!e)return null;if(!(0,${pathVar}.isAbsolute)(e))return codexLinuxFindExecutable(e);try{if((0,${fsVar}.existsSync)(e)){let t=(0,${fsVar}.statSync)(e);if(t.isFile())try{(0,${fsVar}.accessSync)(e,${fsVar}.constants.X_OK);return e}catch{}}}catch{}return null}` +
-    `function codexLinuxTerminalCleanDesktopArgs(e){return e.map(e=>e.replace(/%%/gu,\`%\`)).filter(e=>!/^%[fFuUdDnNickvm]$/u.test(e))}` +
-    `function codexLinuxResolveTerminalDesktopExec(e){let t=codexLinuxTerminalSplitDesktopExec(e);if(t.length===0)return null;for(;;){if((0,${pathVar}.basename)(t[0]||\`\`)===\`env\`){t.shift();continue}if(t[0]&&/^[A-Za-z_][A-Za-z0-9_]*=/u.test(t[0])){t.shift();continue}if(t[0]===\`-u\`||t[0]===\`--unset\`){t.splice(0,2);continue}break}let n=t.shift();if(!n)return null;let r=codexLinuxTerminalExecutablePath(n);return r?{command:r,args:codexLinuxTerminalCleanDesktopArgs(t),base:(0,${pathVar}.basename)(n).replace(/\\.(sh|bin)$/u,\`\`).toLowerCase()}:null}` +
-    `function codexLinuxTerminalShellArg(e){if(!e)return\`\`;let t=e[0],n=e[e.length-1],r=(t===\`"\`||t===\`'\`)&&n===t?t:null;r&&(e=e.slice(1,-1));let i=process.env.HOME||\`\`;r==null&&(e=e.replace(/^~(?=\\/|$)/u,i).replace(/\\\\([^$])/gu,\`$1\`));r!==\`'\`&&(e=e.replace(/\\$\\{HOME\\}|\\$HOME/gu,i));return e}` +
-    `function codexLinuxTerminalFlatpakRoots(){let e=process.env.HOME||\`/nonexistent\`,t=[{root:(0,${pathVar}.join)(e,\`.local/share/flatpak\`),scope:\`user\`},{root:\`/var/lib/flatpak\`,scope:\`system\`}];try{for(let e of (0,${fsVar}.readdirSync)(\`/etc/flatpak/installations.d\`)){try{let n=(0,${fsVar}.readFileSync)((0,${pathVar}.join)(\`/etc/flatpak/installations.d\`,e),\`utf8\`).match(/^\\s*Path\\s*=\\s*(.+?)\\s*$/mu)?.[1]?.replace(/^["']|["']$/gu,\`\`);n&&(0,${pathVar}.isAbsolute)(n)&&t.push({root:n,scope:\`installation\`,name:e.replace(/\\.conf$/u,\`\`)})}catch{}}}catch{}return t}` +
-    `function codexLinuxTerminalFlatpakAvailable(e,t){for(let n of codexLinuxTerminalFlatpakRoots())try{if(t?.scope&&n.scope!==t.scope)continue;if(t?.name&&n.name!==t.name)continue;if((0,${fsVar}.existsSync)((0,${pathVar}.join)(n.root,\`app\`,e)))return!0}catch{}return!1}` +
-    `function codexLinuxTerminalShellProbeTail(e){return/^(?:\\s*(?:(?:\\d*>>?|\\d*<|&>)\\s*\\S+|\\d*>&\\d+))*\\s*$/u.test(e)}` +
-    `function codexLinuxTerminalFlatpakScope(e){let t=e.match(/(?:^|\\s)--installation(?:=((?:"[^"]*"|'[^']*'|[^\\s;&|()<>]+))|\\s+((?:"[^"]*"|'[^']*'|[^\\s;&|()<>]+)))/u);return t?{scope:\`installation\`,name:codexLinuxTerminalShellArg(t[1]||t[2])}:/(?:^|\\s)--user(?:\\s|$)/u.test(e)?{scope:\`user\`}:/(?:^|\\s)--system(?:\\s|$)/u.test(e)?{scope:\`system\`}:null}` +
-    `function codexLinuxTerminalFlatpakInfoAvailable(e){let t=e.match(/^\\s*((?:"[^"]*"|'[^']*'|(?:\\\\.|[^\\s;&|()<>])+))\\s+(?:(?:--(?:system|user|show-location)|--installation(?:=(?:"[^"]*"|'[^']*'|(?:\\\\.|[^\\s;&|()<>])+)|\\s+(?:"[^"]*"|'[^']*'|(?:\\\\.|[^\\s;&|()<>])+))?)\\s+)*info\\s+(?:(?:--(?:system|user|show-location)|--installation(?:=(?:"[^"]*"|'[^']*'|(?:\\\\.|[^\\s;&|()<>])+)|\\s+(?:"[^"]*"|'[^']*'|(?:\\\\.|[^\\s;&|()<>])+))?)\\s+)*((?:"[^"]*"|'[^']*'|(?:\\\\.|[^\\s;&|()<>])+))/u);if(!t)return null;let n=codexLinuxTerminalShellArg(t[1]);return(0,${pathVar}.basename)(n)!==\`flatpak\`?null:codexLinuxTerminalShellProbeTail(e.slice(t[0].length))?codexLinuxTerminalExecutablePath(n)!=null&&codexLinuxTerminalFlatpakAvailable(codexLinuxTerminalShellArg(t[2]),codexLinuxTerminalFlatpakScope(t[0])):!1}` +
-    `function codexLinuxTerminalFlatpakInfoTokensAvailable(e){let t=0;for(;;){let n=e[t];if((0,${pathVar}.basename)(n||\`\`)===\`env\`){if(codexLinuxTerminalExecutablePath(n)==null)return!1;t++;continue}if(n&&/^[A-Za-z_][A-Za-z0-9_]*=/u.test(n)){t++;continue}if(n===\`-i\`||n===\`--ignore-environment\`||n?.startsWith(\`--unset=\`)){t++;continue}if(n===\`-u\`||n===\`--unset\`){t+=2;continue}break}if((0,${pathVar}.basename)(e[t]||\`\`)!==\`flatpak\`)return null;if(codexLinuxTerminalExecutablePath(e[t])==null)return!1;let n=t+1,r=null,a=e=>e===\`--user\`?{scope:\`user\`}:e===\`--system\`?{scope:\`system\`}:null;for(;;){let t=e[n];if(t===\`--user\`||t===\`--system\`){r=a(t),n++;continue}if(t?.startsWith(\`--installation=\`)){r={scope:\`installation\`,name:t.slice(15)},n++;continue}if(t===\`--installation\`){r={scope:\`installation\`,name:e[n+1]},n+=2;continue}if(t===\`--verbose\`){n++;continue}if(t?.startsWith(\`-\`))return!1;break}if(e[n]!==\`info\`)return null;n++;for(;n<e.length;n++){let t=e[n];if(t===\`--user\`||t===\`--system\`){r=a(t);continue}if(t?.startsWith(\`--installation=\`)){r={scope:\`installation\`,name:t.slice(15)};continue}if(t===\`--installation\`){r={scope:\`installation\`,name:e[++n]};continue}if(t===\`--show-location\`||t===\`--verbose\`)continue;if(t.startsWith(\`-\`))return!1;return codexLinuxTerminalFlatpakAvailable(t,r)}return!1}` +
-    `function codexLinuxTerminalShellProbeCommand(e,t){let n=e.match(/^\\s*((?:command\\s+-v)|which|type|hash)\\s+((?:"[^"]*"|'[^']*'|(?:\\\\.|[^\\s;&|()<>])+))/u);if(n&&codexLinuxTerminalShellProbeTail(e.slice(n[0].length)))return n[1]===\`which\`&&codexLinuxTerminalExecutablePath(\`which\`)==null||n[1]===\`hash\`&&t===\`fish\`?!1:codexLinuxTerminalExecutablePath(codexLinuxTerminalShellArg(n[2]))!=null;n=e.match(/^\\s*(test\\s+-x|\\[\\s+-x|\\[\\[\\s+-x)\\s+((?:"[^"]*"|'[^']*'|(?:\\\\.|[^\\s;&|()\\]])+))/u);if(n&&(!n[1].startsWith(\`[[\`)||[\`bash\`,\`zsh\`].includes(t))&&codexLinuxTerminalShellProbeTail(e.slice(n[0].length).replace(/^\\s*\\]{1,2}/u,\`\`)))return codexLinuxTerminalExecutablePath(codexLinuxTerminalShellArg(n[2]))!=null;return codexLinuxTerminalFlatpakInfoAvailable(e)}` +
-    `function codexLinuxTerminalShellSegments(e){let t=[],n=\`\`,r=null,i=!1;for(let a=0;a<e.length;a++){let o=e[a];if(i){n+=o,i=!1;continue}if(o===\`\\\\\`){n+=o,i=!0;continue}if(r){n+=o,o===r&&(r=null);continue}if(o===\`"\`||o===\`'\`){r=o,n+=o;continue}if(o===\`&\`&&e[a+1]===\`&\`||o===\`|\`&&e[a+1]===\`|\`){t.push(n),t.push(o+e[++a]),n=\`\`;continue}n+=o}return t.push(n),t}` +
-    `function codexLinuxTerminalShellStripComment(e){let t=null,n=!1;for(let r=0;r<e.length;r++){let i=e[r];if(n){n=!1;continue}if(i===\`\\\\\`){n=!0;continue}if(t){i===t&&(t=null);continue}if(i===\`"\`||i===\`'\`){t=i;continue}if(i===\`#\`&&(r===0||/\\s/u.test(e[r-1])))return e.slice(0,r)}return e}` +
-    `function codexLinuxTerminalTryExecShellAvailable(e,t,n){let r=codexLinuxTerminalShellSegments(n),i=null,a=null,o=!1,h=(e||\`\`).split(\`/\`).pop();for(let n of r){if(n===\`&&\`||n===\`||\`){a=n;continue}n=codexLinuxTerminalShellStripComment(n);let r=codexLinuxTerminalShellProbeCommand(n,h),s,c=n.trim(),l=c.match(/^exec\\s+(.+?)\\s*$/u),p=i,u=a,m=p==null?!0:u===\`&&\`?!!p:u===\`||\`?!p:!0;if(r!=null)s=r;else if(c===\`true\`||c===\`:\`||c.startsWith(\`:\`)&&codexLinuxTerminalShellProbeTail(c.slice(1)))s=!0;else if(c===\`false\`)s=!1;else if(l){let e=l[1].trim();s=/\\s/u.test(e)&&!/^([\"']).*\\1$/u.test(e)?codexLinuxTerminalTryExecAvailable(e):codexLinuxTerminalExecutablePath(codexLinuxTerminalShellArg(e))!=null}else s=/[;|!]/u.test(c)?!1:codexLinuxTerminalTryExecAvailable(n);o=!0;i=i==null?s:a===\`&&\`?i&&s:a===\`||\`?i||s:s;if(l&&m)return!!i;a=null}return o?!!i:codexLinuxTerminalTryExecAvailable(n)}` +
-    `function codexLinuxTerminalFlatpakTryExecShellAvailable(e){let t=codexLinuxTerminalShellSegments(e),n=null,r=null,i=!1;for(let e of t){if(e===\`&&\`||e===\`||\`){r=e;continue}let t=codexLinuxTerminalShellStripComment(e).trim(),a=t===\`true\`||t===\`exec true\`?!0:t===\`false\`||t===\`exec false\`?!1:!1;i=!0;n=n==null?a:r===\`&&\`?n&&a:r===\`||\`?n||a:a;if(/^exec\\s+/u.test(t)&&a)return!!n;r=null}return i?!!n:!1}` +
-    `function codexLinuxTerminalShellCommandIndex(e){for(let t=1;t<e.length-1;t++){let n=e[t];if(n===\`-c\`||n===\`-C\`||n===\`--command\`)return t+1;if(n.startsWith(\`-\`)&&!n.startsWith(\`--\`)&&n.includes(\`c\`))return t+1}return-1}` +
-    `function codexLinuxTerminalFlatpakShellAvailable(e,t){let _codexStart=0;for(;;){let _codexHead=e[_codexStart];if((0,${pathVar}.basename)(_codexHead||\`\`)===\`env\`){if(codexLinuxTerminalExecutablePath(_codexHead)==null)return!1;_codexStart++;continue}if(_codexHead&&/^[A-Za-z_][A-Za-z0-9_]*=/u.test(_codexHead)){_codexStart++;continue}if(_codexHead===\`-i\`||_codexHead===\`--ignore-environment\`||_codexHead?.startsWith(\`--unset=\`)){_codexStart++;continue}if(_codexHead===\`-u\`||_codexHead===\`--unset\`){_codexStart+=2;continue}break}if((0,${pathVar}.basename)(e[_codexStart]||\`\`)!==\`flatpak\`)return null;let _codexRun=_codexStart+1,_codexScope=null;for(;e[_codexRun]===\`--user\`||e[_codexRun]===\`--system\`||e[_codexRun]?.startsWith(\`--installation=\`)||e[_codexRun]===\`--installation\`;){let _codexOpt=e[_codexRun];_codexScope=_codexOpt===\`--user\`?{scope:\`user\`}:_codexOpt===\`--system\`?{scope:\`system\`}:_codexOpt===\`--installation\`?{scope:\`installation\`,name:e[_codexRun+1]}:{scope:\`installation\`,name:_codexOpt.slice(15)};_codexRun+=_codexOpt===\`--installation\`?2:1}if(e[_codexRun]!==\`run\`)return null;if(codexLinuxTerminalExecutablePath(e[_codexStart])==null)return!1;let _codexCommand=null,_codexApp=null,_codexIndex=_codexRun+1,_codexValueOptions=new Set([\`--branch\`,\`--arch\`,\`--env\`,\`--unset-env\`,\`--cwd\`,\`--filesystem\`,\`--socket\`,\`--device\`,\`--share\`,\`--talk-name\`,\`--own-name\`,\`--add-policy\`,\`--remove-policy\`]);for(;_codexIndex<e.length;_codexIndex++){let _codexToken=e[_codexIndex];if(_codexToken.startsWith(\`--command=\`)){_codexCommand=_codexToken.slice(10);continue}if(_codexToken===\`--command\`){_codexCommand=e[++_codexIndex];continue}if(_codexValueOptions.has(_codexToken)){_codexIndex++;continue}if(_codexToken.startsWith(\`-\`))continue;_codexApp=_codexToken,_codexIndex++;break}if(!_codexApp||!codexLinuxTerminalFlatpakAvailable(_codexApp,_codexScope))return!1;if(!_codexCommand)return!0;let _codexShell=(0,${pathVar}.basename)(_codexCommand);if(_codexShell!==\`sh\`||!t.has(_codexShell))return!1;let _codexArgs=[_codexCommand,...e.slice(_codexIndex)],_codexShellIndex=codexLinuxTerminalShellCommandIndex(_codexArgs);return _codexShellIndex>0?codexLinuxTerminalFlatpakTryExecShellAvailable(_codexArgs[_codexShellIndex]??\`\`):!1}` +
-    `function codexLinuxTerminalTryExecAvailable(e){let t=codexLinuxTerminalSplitDesktopExec(e),n=!1,skipControls=new Set([\`&&\`,\`||\`,\`;\`,\`|\`,\`!\`,\`then\`,\`fi\`,\`do\`,\`done\`]),skipCommands=new Set([\`env\`,\`test\`,\`[\`,\`]\`,\`exec\`,\`command\`,\`which\`,\`type\`,\`hash\`]),shells=new Set([\`sh\`,\`bash\`,\`dash\`,\`zsh\`,\`fish\`]),q=codexLinuxTerminalFlatpakInfoAvailable(e);if(q!=null)return q;q=codexLinuxTerminalFlatpakInfoTokensAvailable(t);if(q!=null)return q;let r=codexLinuxTerminalFlatpakShellAvailable(t,shells);if(r!=null)return r;for(var f=0;;){let e=t[f];if((0,${pathVar}.basename)(e||\`\`)===\`env\`||e&&/^[A-Za-z_][A-Za-z0-9_]*=/u.test(e)||e===\`-i\`||e===\`--ignore-environment\`||e?.startsWith(\`--unset=\`)){f++;continue}if(e===\`-u\`||e===\`--unset\`){f+=2;continue}break}if((0,${pathVar}.basename)(t[f]||\`\`)===\`flatpak\`&&f===t.length-1)return codexLinuxTerminalExecutablePath(t[f])!=null;for(let e=0;e<t.length-1;e++){let n=(0,${pathVar}.basename)(t[e]);if(shells.has(n)){var a=!0;for(var o=0;o<e;o++){var s=(0,${pathVar}.basename)(t[o]);if(t[o]===\`-u\`||t[o]===\`--unset\`){o++;continue}if(t[o].includes(\`=\`)&&!(0,${pathVar}.isAbsolute)(t[o])||t[o].startsWith(\`-\`)||skipControls.has(t[o])||s===\`env\`)continue;if(s===\`flatpak\`){a=codexLinuxTerminalExecutablePath(t[o])!=null;break}if(!codexLinuxTerminalExecutablePath(t[o])){a=!1;break}}var l=codexLinuxTerminalShellCommandIndex(t.slice(e));if(l>0)return a&&codexLinuxTerminalExecutablePath(t[e])?codexLinuxTerminalTryExecShellAvailable(t[e],t[e+l-1],t[e+l]??\`\`):!1}}for(let e=0;e<t.length;e++){let r=t[e],a=(0,${pathVar}.basename)(r);if(r===\`-u\`||r===\`--unset\`){e++;continue}if(r.includes(\`=\`)&&!(0,${pathVar}.isAbsolute)(r))continue;if(a===\`flatpak\`){n=!0;continue}if(r.startsWith(\`-\`)||skipControls.has(r)||skipCommands.has(a))continue;n=!0;if(codexLinuxTerminalExecutablePath(r))return!0}return!n}` +
-    `function codexLinuxDiscoveredTerminalInfo(){for(let e of codexLinuxTerminalDesktopDirs())for(let t of codexLinuxTerminalDesktopEntryFiles(e)){let e=codexLinuxParseTerminalDesktopEntry(t);if(!e||!codexLinuxLooksLikeTerminal(e))continue;if(e.TryExec&&!codexLinuxTerminalTryExecAvailable(e.TryExec))continue;let n=codexLinuxResolveTerminalDesktopExec(e.Exec);if(!n)continue;return{command:n.command,args:n.args,dirArg:e[\`X-TerminalArgDir\`]||null}}return null}` +
-    `function codexLinuxTerminalInfo(){let e=codexLinuxFindExecutable(\`xdg-terminal-exec\`);if(e)return{command:e,args:[],xdg:!0};let t=codexLinuxTerminalCommand();return t?{command:t,args:[]}:codexLinuxDiscoveredTerminalInfo()}` +
-    `function codexLinuxTerminalCwd(e){let t=codexLinuxResolveExistingTarget(e)??e;if(typeof t!==\`string\`||t.length===0)return process.env.HOME||\`/\`;try{if((0,${fsVar}.existsSync)(t)){let e=(0,${fsVar}.statSync)(t);if(e.isDirectory())return t;if(e.isFile())return(0,${pathVar}.dirname)(t)}}catch{}return(0,${pathVar}.dirname)(t)}` +
-    `function codexLinuxTerminalArgs(e,t){let n=typeof e===\`string\`?{command:e,args:[]}:e??codexLinuxTerminalInfo(),r=codexLinuxTerminalCwd(t),a=(0,${pathVar}.basename)(n?.command||\`\`).toLowerCase();if(n?.dirArg)return n.dirArg.endsWith(\`=\`)?[...n.args??[],\`\${n.dirArg}\${r}\`]:[...n.args??[],n.dirArg,r];if(n?.args?.length)return n.args;if(n?.xdg)return[];if(a===\`wezterm\`)return[\`start\`,\`--cwd\`,r];if(a===\`konsole\`)return[\`--workdir\`,r];if(a===\`kitty\`)return[\`--directory\`,r];if(a===\`terminology\`)return[\`--workdir\`,r];return[\`gnome-terminal\`,\`kgx\`,\`xfce4-terminal\`,\`mate-terminal\`,\`lxterminal\`,\`tilix\`,\`alacritty\`,\`ghostty\`,\`foot\`].includes(a)?[\`--working-directory\`,r]:[]}`;
-  const helperInsertionIndex = currentSource.includes("async function codexLinuxOpenFileManager(")
-    ? currentSource.indexOf("async function codexLinuxOpenFileManager(")
-    : currentSource.includes("function codexLinuxFindExecutable(")
-      ? currentSource.indexOf("function codexLinuxFindExecutable(")
-      : 0;
-  return currentSource.slice(0, helperInsertionIndex) + helpers + currentSource.slice(helperInsertionIndex);
-}
-
-function applyTerminalDiscoveryPatch(currentSource, deps) {
-  if (currentSource.includes("linux:{label:`Terminal`")) {
-    return currentSource;
-  }
-
-  const terminalIndex = currentSource.indexOf("id:`terminal`");
-  if (terminalIndex === -1) {
-    warn("Could not find terminal open target");
-    return currentSource;
-  }
-
-  const terminalDeclarationIndex = Math.max(
-    currentSource.lastIndexOf("var ", terminalIndex),
-    currentSource.lastIndexOf("let ", terminalIndex),
-    currentSource.lastIndexOf("const ", terminalIndex),
-  );
-  let patchedSource = insertOpenTargetHelpers(
-    currentSource,
-    terminalDeclarationIndex >= 0 ? terminalDeclarationIndex : terminalIndex,
-    deps,
-  );
-  patchedSource = insertTerminalHelpers(patchedSource, deps);
-
-  const patchedTerminalIndex = patchedSource.indexOf("id:`terminal`");
-  const platformsIndex = patchedSource.indexOf("platforms:{", patchedTerminalIndex);
-  const platformsBlock =
-    platformsIndex === -1 ? null : findBalancedBlock(patchedSource, patchedSource.indexOf("{", platformsIndex));
-  if (platformsBlock == null || platformsBlock.text.includes("linux:{")) {
-    warn("Could not apply terminal open-target patch");
-    return currentSource;
-  }
-
-  const linuxTerminal =
-    `,linux:{label:\`Terminal\`,icon:\`apps/terminal.png\`,kind:\`terminal\`,detect:()=>codexLinuxTerminalInfo()?.command??null,args:e=>codexLinuxTerminalArgs(codexLinuxTerminalInfo(),e),open:async({command:e,path:t})=>{await codexLinuxLaunchDetached(e,codexLinuxTerminalArgs(codexLinuxTerminalInfo()??e,t),{cwd:codexLinuxTerminalCwd(t)})}}`;
-  return patchedSource.slice(0, platformsBlock.end - 1) + linuxTerminal + patchedSource.slice(platformsBlock.end - 1);
-}
 
 function applyIdeDiscoveryPatch(currentSource, deps) {
   if (currentSource.includes("...codexLinuxDiscoveredIdeTargets()")) {
@@ -707,7 +638,7 @@ function applyMainBundlePatch(currentSource) {
   if (electronVar != null) {
     patchedSource = applyFileManagerDiscoveryPatch(patchedSource, deps);
   }
-  patchedSource = applyTerminalDiscoveryPatch(patchedSource, deps);
+  patchedSource = applyLinuxTerminalOpenTargetPatch(patchedSource);
   patchedSource = applyIdeDiscoveryPatch(patchedSource, deps);
   patchedSource = applyLinuxIconPathResolutionPatch(patchedSource);
   patchedSource = applyOpenInTargetRegistryCommandPatch(patchedSource);

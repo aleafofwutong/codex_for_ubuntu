@@ -16,6 +16,9 @@ const {
   applyLinuxOpaqueBackgroundPatch,
 } = require("../../../../impl/main-process/window.js");
 const {
+  applyLinuxTerminalOpenTargetPatch,
+} = require("../../../../impl/main-process/open-target.js");
+const {
   applyLinuxFileManagerPatch,
   patchLinuxWorkerFileManagerTarget,
   applyLinuxTerminalUserPathPatch,
@@ -105,6 +108,13 @@ module.exports = [
     order: 100,
     ciPolicy: "optional",
     apply: applyLinuxFileManagerPatch,
+  }),
+  mainBundlePatch({
+    id: "linux-terminal-open-target",
+    phase: "main-bundle",
+    order: 104,
+    ciPolicy: "optional",
+    apply: applyLinuxTerminalOpenTargetPatch,
   }),
   extractedAppPatch({
     id: "linux-worker-file-manager",

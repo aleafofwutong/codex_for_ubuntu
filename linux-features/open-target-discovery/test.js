@@ -19,6 +19,9 @@ const {
   applyOpenInTargetsDirectoryModePatch,
 } = require("./patch.js");
 const {
+  applyLinuxTerminalOpenTargetPatch,
+} = require("../../scripts/patches/impl/main-process/open-target.js");
+const {
   enabledLinuxFeatureIds,
   loadLinuxFeaturePatchDescriptors,
 } = require("../../scripts/lib/linux-features.js");
@@ -203,6 +206,18 @@ test("open-target discovery directly adds file manager, terminal, and IDE suppor
   assert.match(patched, /linux:codexLinuxIdePlatform\(/);
   assert.match(patched, /linux:codexLinuxJetBrainsIdePlatform\(/);
   assert.match(patched, /\.\.\.codexLinuxDiscoveredIdeTargets\(\)/);
+});
+
+
+test("open-target discovery reuses the shared Linux terminal open-target patch", () => {
+  const direct = applyPatchTwice(applyLinuxTerminalOpenTargetPatch, openTargetsBundle);
+  const feature = applyPatchTwice(applyMainBundlePatch, openTargetsBundle);
+
+  assert.match(feature, /linux:\{label:`Terminal`/);
+  assert.equal(feature.includes("function codexLinuxTerminalCommand("), true);
+  assert.equal(feature.includes("function codexLinuxFindExecutable("), true);
+  assert.equal(feature.includes("codexLinuxTerminalArgs(codexLinuxTerminalInfo(),e)"), true);
+  assert.equal(direct.includes("codexLinuxTerminalArgs(codexLinuxTerminalInfo(),e)"), true);
 });
 
 test("open-target discovery prefers xdg-terminal-exec for Terminal", () => {
@@ -1416,6 +1431,31 @@ test("open-target discovery upgrades the baseline file manager target", async ()
   });
 });
 
+test("open-target discovery upgrades File Manager after the core terminal patch", async () => {
+  await withTempDir(async (tmp) => {
+    const binDir = path.join(tmp, "bin");
+    const dolphin = makeExecutable(binDir, "dolphin");
+    const directory = path.join(tmp, "project");
+    fs.mkdirSync(directory, { recursive: true });
+    const spawnRecorder = createSpawnRecorder();
+    const corePatched = applyLinuxTerminalOpenTargetPatch(openTargetsBundle);
+    const featurePatched = applyPatchTwice(applyMainBundlePatch, corePatched);
+    const fileManager = new Function(
+      "require",
+      "process",
+      `${featurePatched};return lu.platforms?.linux??lu.linux;`,
+    )(
+      requireStub(spawnRecorder),
+      { platform: "linux", env: { HOME: tmp, PATH: binDir } },
+    );
+
+    assert.match(featurePatched, /async function codexLinuxOpenFileManager/);
+    assert.equal(fileManager.detect(), dolphin);
+    await fileManager.open({ path: directory });
+    assert.deepEqual(spawnRecorder.calls, [{ command: dolphin, args: [directory] }]);
+  });
+});
+
 test("open-target discovery stays disabled until listed in features.json", () => {
   withTempFeatureConfig([], (root) => {
     assert.deepEqual(enabledLinuxFeatureIds({ featuresRoot: root }), []);
@@ -1423,7 +1463,7 @@ test("open-target discovery stays disabled until listed in features.json", () =>
 
     withLinuxFeatureRootEnv(root, () => {
       const patched = captureWarns(() => patchMainBundleSource(openTargetsBundle, null)).value;
-      assert.doesNotMatch(patched, /linux:\{label:`Terminal`/);
+      assert.match(patched, /linux:\{label:`Terminal`/);
       assert.doesNotMatch(patched, /\.\.\.codexLinuxDiscoveredIdeTargets\(\)/);
       assert.doesNotMatch(patched, /codexLinuxOpenFileManager\(e\)/);
     });
